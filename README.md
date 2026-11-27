@@ -4,7 +4,7 @@ Android-Erweiterung für den Serienkatalog von [Burning Series](https://burnings
 
 Bei einem Verbindungsfehler probiert das Plugin die offiziellen Adressen `burningseries.cx` und `bs.cine.to` mit regulärer HTTPS-Zertifikatsprüfung. Wenn die Verbindung wegen DNS- oder TLS-Fehlern auf allen Adressen scheitert, kann Google DNS über HTTPS die Adressen für das Plugin auflösen. Der Webbrowser verwendet seine eigene DNS-Einstellung.
 
-Cloudstream kann direkt verfügbare Videodateien, HLS- und DASH-Quellen sowie unterstützte Hoster-Einbettungen abspielen. Wenn Cloudstream **Keine Links gefunden** meldet, halte die Folge gedrückt und wähle **Auf Burning Series abspielen**. Das Plugin sucht eine Wiedergabeseite mit einem Hoster. Bei mehreren verfügbaren Sprachfassungen erscheint eine Sprachauswahl. Die Auswahl des Hosters und ein gegebenenfalls eingeblendetes CAPTCHA bedienst du im Browser.
+Wähle unter **Einstellungen → Player → Bevorzugter Videoplayer** die Option **Cloudstream mit Burning-Series-Webplayer**. Du kannst sie auch für eine einzelne Folge über deren Folgenmenü auswählen. Wenn eine direkte Videoquelle verfügbar ist, öffnet sich der Cloudstream-Player. Andernfalls öffnet sich die Folgenseite im Browser. Bei mehreren Sprachfassungen erscheint eine Sprachauswahl. Die Auswahl des Hosters und ein gegebenenfalls eingeblendetes CAPTCHA bedienst du im Browser. Bei anderen Anbietern ruft die Option den normalen Cloudstream-Player auf.
 
 ## Repository importieren
 

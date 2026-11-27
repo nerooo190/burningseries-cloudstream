@@ -1,5 +1,9 @@
 package dev.burningseries.cloudstream
 
+import dev.burningseries.cloudstream.BurningSeriesPages.EpisodeData
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import org.jsoup.nodes.Document
 import java.io.IOException
 import java.net.UnknownHostException
@@ -54,5 +58,22 @@ internal class BurningSeriesSite(
 
         if (reachedSite) return null
         throw Unavailable(tlsFailure)
+    }
+
+    suspend fun playablePage(path: String): Page? = try {
+        get(path) { page -> BurningSeriesPages.hasPlayer(page.document, path, page.url) }
+    } catch (_: Unavailable) {
+        null
+    }
+
+    suspend fun episodeBrowserUrls(episode: EpisodeData): List<Pair<String, String>> = coroutineScope {
+        val paths = episode.playbackPaths()
+        val verified = paths.map { (language, path) ->
+            async { playablePage(path)?.let { language to it.url } }
+        }.awaitAll().filterNotNull()
+        verified.ifEmpty {
+            val origin = preferredRoute.origin
+            paths.map { (language, path) -> language to (origin + path) }
+        }
     }
 }

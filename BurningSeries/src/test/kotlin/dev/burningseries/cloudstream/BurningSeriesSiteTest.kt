@@ -115,6 +115,25 @@ class BurningSeriesSiteTest {
     }
 
     @Test
+    fun browserCanOpenSavedEpisodeWhenAppCannotVerifyHosters() = runBlocking {
+        val site = BurningSeriesSite { url, _ ->
+            when (url) {
+                "$primary/" -> throw SSLPeerUnverifiedException("Hostname not verified")
+                "$alternate/" -> page(url)
+                else -> throw UnknownHostException()
+            }
+        }
+        val path = "/serie/Test/1/2-Example"
+        val episode = BurningSeriesPages.EpisodeData(path, listOf("de", "en"))
+
+        assertEquals("$alternate/", site.get("/")?.url)
+        assertEquals(
+            listOf("de" to "$alternate$path/de", "en" to "$alternate$path/en"),
+            site.episodeBrowserUrls(episode),
+        )
+    }
+
+    @Test
     fun savedEpisodePathsAndSeriesIdsWorkOnAlternateDomain() {
         val series = "/serie/Test"
         val episode = BurningSeriesPages.EpisodeData("$series/1/2-Example", listOf("de"))

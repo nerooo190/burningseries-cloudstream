@@ -181,7 +181,7 @@ class BurningSeriesProvider : MainAPI() {
         val emitted = AtomicBoolean(false)
 
         for ((language, episodePath) in episode.playbackPaths()) {
-            val episodePage = playablePage(episodePath) ?: continue
+            val episodePage = site.playablePage(episodePath) ?: continue
             val hosterPaths = BurningSeriesPages.hosterPaths(episodePage.document, episodePath)
             val paths = listOf(episodePath) + hosterPaths
 
@@ -215,15 +215,7 @@ class BurningSeriesProvider : MainAPI() {
         return emitted.get()
     }
 
-    internal suspend fun episodeBrowserUrls(episode: EpisodeData): List<Pair<String, String>> = coroutineScope {
-        episode.playbackPaths().map { (language, path) ->
-            async { playablePage(path)?.let { language to it.url } }
-        }.awaitAll().filterNotNull()
-    }
-
-    private suspend fun playablePage(path: String): BurningSeriesSite.Page? = optionalPage(path) { page ->
-        BurningSeriesPages.hasPlayer(page.document, path, page.url)
-    }
+    internal suspend fun episodeBrowserUrls(episode: EpisodeData) = site.episodeBrowserUrls(episode)
 
     private suspend fun requirePage(path: String, missingMessage: String): BurningSeriesSite.Page = try {
         site.get(path) ?: throw ErrorLoadingException(missingMessage)
@@ -236,11 +228,8 @@ class BurningSeriesProvider : MainAPI() {
         throw ErrorLoadingException(message)
     }
 
-    private suspend fun optionalPage(
-        path: String,
-        accept: ((BurningSeriesSite.Page) -> Boolean)? = null,
-    ): BurningSeriesSite.Page? = try {
-        site.get(path, accept)
+    private suspend fun optionalPage(path: String): BurningSeriesSite.Page? = try {
+        site.get(path)
     } catch (_: BurningSeriesSite.Unavailable) {
         null
     }
