@@ -1,9 +1,9 @@
 [
   {
-    "fileHash": "sha256-4e8f2ff102910845a199099d8285e67521b86b55c0861fcbeacc54b6cecaaba3",
+    "fileHash": "sha256-0304d2eaecafba87d65d3abd3461b557c05e8240744c9010a75785d7347b9e9c",
     "apiVersion": 1,
     "repositoryUrl": "https://github.com/nerooo190/burningseries-cloudstream",
-    "fileSize": 50143,
+    "fileSize": 52610,
     "status": 3,
     "language": "de",
     "authors": [
@@ -12,7 +12,7 @@
     "tvTypes": [
       "TvSeries"
     ],
-    "version": 3,
+    "version": 4,
     "internalName": "BurningSeries",
     "description": "Serienkatalog, Episoden und verfügbare Streams von Burning Series",
     "url": "https://raw.githubusercontent.com/nerooo190/burningseries-cloudstream/builds/BurningSeries.cs3",
