@@ -1,0 +1,66 @@
+name: Build und Veröffentlichung
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cloudstream-builds
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Erweiterung bauen
+        run: ./gradlew --no-daemon make makePluginsJson
+
+      - name: Repository-Paket erzeugen
+        run: |
+          python3 scripts/package_repository.py \
+            "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/builds" build/repository
+
+      - name: In Branch builds veröffentlichen
+        shell: bash
+        run: |
+          publish_dir="$RUNNER_TEMP/cloudstream-builds"
+          if git ls-remote --exit-code --heads origin builds; then
+            git fetch --no-tags origin refs/heads/builds
+            git worktree add --detach "$publish_dir" FETCH_HEAD
+          else
+            status=$?
+            if [[ "$status" != 2 ]]; then exit "$status"; fi
+            git worktree add --detach "$publish_dir" HEAD
+            git -C "$publish_dir" switch --orphan publish-cloudstream
+          fi
+
+          cp build/repository/{BurningSeries.cs3,plugins.json,repo.json} "$publish_dir"
+          git -C "$publish_dir" add BurningSeries.cs3 plugins.json repo.json
+          if git -C "$publish_dir" diff --cached --quiet; then exit 0; fi
+          git -C "$publish_dir" -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Build ${GITHUB_SHA}"
+          git -C "$publish_dir" push origin HEAD:refs/heads/builds
+
+      - name: Import-URL ausgeben
+        run: |
+          echo "Cloudstream-Repository https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/builds/repo.json" \
+            >> "$GITHUB_STEP_SUMMARY"

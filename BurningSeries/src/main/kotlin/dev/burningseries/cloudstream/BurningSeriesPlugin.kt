@@ -1,0 +1,65 @@
+package dev.burningseries.cloudstream
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import com.lagradost.cloudstream3.actions.VideoClickAction
+import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
+import com.lagradost.cloudstream3.plugins.Plugin
+import com.lagradost.cloudstream3.ui.result.LinkLoadingResult
+import com.lagradost.cloudstream3.ui.result.ResultEpisode
+import com.lagradost.cloudstream3.utils.AppUtils.tryParseJson
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.txt
+import dev.burningseries.cloudstream.BurningSeriesPages.EpisodeData
+
+@CloudstreamPlugin
+class BurningSeriesPlugin : Plugin() {
+    override fun load(context: Context) {
+        registerMainAPI(BurningSeriesProvider())
+        registerVideoClickAction(OpenEpisodeInBrowser())
+    }
+}
+
+private class OpenEpisodeInBrowser : VideoClickAction() {
+    override val name = txt("Bei Burning Series öffnen")
+    override val sourceTypes = emptySet<ExtractorLinkType>()
+
+    override fun shouldShow(context: Context?, video: ResultEpisode?): Boolean =
+        video?.apiName == BurningSeriesPages.NAME
+
+    override suspend fun runAction(
+        context: Context?,
+        video: ResultEpisode,
+        result: LinkLoadingResult,
+        index: Int?,
+    ) {
+        val activity = context as? Activity ?: return
+        if (!shouldShow(context, video)) return
+        val urls = tryParseJson<EpisodeData>(video.data)?.playbackUrls().orEmpty()
+        if (urls.isEmpty()) return
+
+        uiThread {
+            if (urls.size == 1) {
+                activity.openEpisode(urls.single().second)
+            } else {
+                val labels = urls.map { BurningSeriesPages.languageName(it.first) }.toTypedArray()
+                AlertDialog.Builder(activity)
+                    .setTitle("Sprache auswählen")
+                    .setItems(labels) { _, selected -> activity.openEpisode(urls[selected].second) }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        }
+    }
+
+    private fun Activity.openEpisode(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(this, "Kein Webbrowser verfügbar.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+}
