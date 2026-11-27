@@ -2,6 +2,8 @@
 
 Android-Erweiterung für den Serienkatalog von [Burning Series](https://burningseries.ac/). Die Startseite zeigt neue Serien und Serien mit neuen Folgen. Die Suche berücksichtigt alternative Titel. Die Detailansicht enthält Staffeln, Episoden, Cover und verfügbare Metadaten. Die Folgenliste bevorzugt deutsche Titel, sofern die Staffel eine deutsche Fassung anbietet.
 
+Bei einem Verbindungsfehler probiert das Plugin die offiziellen Adressen `burningseries.cx` und `bs.cine.to` mit regulärer HTTPS-Zertifikatsprüfung. Cover und Browser-Links verwenden die erreichte Adresse.
+
 Cloudstream kann direkt verfügbare Videodateien, HLS- und DASH-Quellen sowie unterstützte Hoster-Einbettungen abspielen. Wenn die Website eine interaktive Bestätigung verlangt, wähle im Folgenmenü **Bei Burning Series öffnen**. Bei mehreren Sprachfassungen erscheint eine Sprachauswahl. Den Player und ein gegebenenfalls eingeblendetes CAPTCHA bedienst du im Browser.
 
 ## Repository importieren

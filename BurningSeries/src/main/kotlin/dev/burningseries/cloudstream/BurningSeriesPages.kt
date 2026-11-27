@@ -6,9 +6,10 @@ import java.text.Normalizer
 import java.util.Locale
 
 internal object BurningSeriesPages {
-    private const val HOST = "burningseries.ac"
-    const val BASE_URL = "https://$HOST"
+    const val BASE_URL = "https://burningseries.ac"
     const val NAME = "Burning Series"
+    val origins = listOf(BASE_URL, "https://burningseries.cx", "https://bs.cine.to")
+    private val hosts = origins.map { URI(it).host }.toSet()
 
     private val seriesPath = Regex("""^/serie/[^/]+""")
     private val seasonPath = Regex("""(/serie/[^/]+)/(\d+)(?:/[^/]+)?""")
@@ -27,11 +28,11 @@ internal object BurningSeriesPages {
     data class EpisodeRow(val title: String, val path: String, val season: Int, val number: Int)
 
     data class EpisodeData(val path: String, val languages: List<String>) {
-        fun playbackUrls(): List<Pair<String, String>> {
+        fun playbackPaths(): List<Pair<String, String>> {
             val episode = episodePath.matchEntire(path) ?: return emptyList()
             if (episode.groupValues[1] != path || sitePath(path) != path) return emptyList()
             return languages.distinct().mapNotNull { language ->
-                language.takeIf(languageCode::matches)?.let { it to "$BASE_URL$path/$it" }
+                language.takeIf(languageCode::matches)?.let { it to "$path/$it" }
             }
         }
     }
@@ -64,14 +65,23 @@ internal object BurningSeriesPages {
         .replace(separators, " ")
         .trim()
 
-    fun details(document: Document): Details? {
+    fun details(document: Document, pageUrl: String): Details? {
         val title = document.selectFirst("#sp_left > h2")?.ownText()?.ifBlank { null } ?: return null
         val info = document.select("#sp_left .infos > div").associateBy { it.selectFirst("span")?.text() }
+        val origin = siteOrigin(pageUrl) ?: return null
+        val cover = document.selectFirst("#sp_right > img[src]")
+            ?.let { httpUrl(it.attr("src"), "$origin/") }
         return Details(
             title = title,
             plot = document.selectFirst("#sp_left > p")?.text()?.ifBlank { null },
-            poster = document.selectFirst("#sp_right > img[src]")
-                ?.let { httpUrl(it.attr("src"), "$BASE_URL/")?.toString() },
+            poster = cover?.let {
+                if (isSite(it)) {
+                    val query = it.rawQuery?.let { value -> "?$value" }.orEmpty()
+                    "$origin${it.rawPath}$query"
+                } else {
+                    it.toString()
+                }
+            },
             genres = info["Genres"]?.select("p span:not(.no-entry)")?.eachText().orEmpty(),
             year = info["Produktionsjahre"]?.text()?.let { yearPattern.find(it)?.value?.toInt() },
         )
@@ -115,13 +125,12 @@ internal object BurningSeriesPages {
         }.distinctBy { it.season to it.number }
     }
 
-    fun hosterPages(document: Document, episodeUrl: String): List<String> {
-        val episode = sitePath(episodeUrl) ?: return emptyList()
+    fun hosterPaths(document: Document, episodePath: String): List<String> {
         return document.select(".hoster-tabs a[href]").mapNotNull { anchor ->
             val path = sitePath(anchor.attr("href")) ?: return@mapNotNull null
-            val hoster = path.removePrefix("$episode/")
+            val hoster = path.removePrefix("$episodePath/")
             if (hoster == path || hoster.isBlank() || '/' in hoster) return@mapNotNull null
-            BASE_URL + path
+            path
         }.distinct()
     }
 
@@ -134,7 +143,7 @@ internal object BurningSeriesPages {
                 val value = element.attr("src").ifBlank {
                     element.attr("data-src").ifBlank { element.attr("href") }
                 }
-                httpUrl(value, pageUrl)?.takeIf { !it.host.equals(HOST, ignoreCase = true) }
+                httpUrl(value, pageUrl)?.takeUnless { it.host.lowercase(Locale.ROOT) in hosts }
             }.distinct()
         return PlayerSources(media, embeds)
     }
@@ -146,11 +155,15 @@ internal object BurningSeriesPages {
         else -> Locale(code).getDisplayLanguage(Locale.GERMAN).ifBlank { code }
     }
 
-    private fun sitePath(value: String): String? =
-        httpUrl(value, "$BASE_URL/")?.takeIf {
-            it.scheme == "https" && it.host.equals(HOST, ignoreCase = true) &&
-                (it.port == -1 || it.port == 443)
-        }?.rawPath?.trimEnd('/')
+    fun siteOrigin(value: String): String? =
+        httpUrl(value, "$BASE_URL/")?.takeIf(::isSite)?.let { "https://${it.host.lowercase(Locale.ROOT)}" }
+
+    fun sitePath(value: String): String? =
+        httpUrl(value, "$BASE_URL/")?.takeIf(::isSite)?.rawPath?.trimEnd('/')
+
+    private fun isSite(url: URI): Boolean =
+        url.scheme == "https" && url.host.lowercase(Locale.ROOT) in hosts &&
+            (url.port == -1 || url.port == 443)
 
     private fun httpUrl(value: String, baseUrl: String): URI? {
         if (value.isBlank()) return null

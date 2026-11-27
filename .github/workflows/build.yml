@@ -31,7 +31,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Erweiterung bauen
-        run: ./gradlew --no-daemon make makePluginsJson
+        run: ./gradlew --no-daemon :BurningSeries:testDebugUnitTest make makePluginsJson
 
       - name: Repository-Paket erzeugen
         run: |

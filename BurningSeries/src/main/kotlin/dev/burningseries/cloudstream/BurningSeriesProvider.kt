@@ -23,14 +23,11 @@ import com.lagradost.cloudstream3.utils.newExtractorLink
 import dev.burningseries.cloudstream.BurningSeriesPages.EpisodeData
 import dev.burningseries.cloudstream.BurningSeriesPages.EpisodeRow
 import dev.burningseries.cloudstream.BurningSeriesPages.Series
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.jsoup.nodes.Document
-import java.io.IOException
 import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -44,13 +41,22 @@ class BurningSeriesProvider : MainAPI() {
     override val hasMainPage = true
     override val mainPage = mainPageOf("/" to "Aktuell")
 
+    private val site = BurningSeriesSite { url ->
+        val response = app.get(url, timeout = 8, allowRedirects = false)
+        BurningSeriesSite.Response(
+            response.url,
+            response.code,
+            if (response.isSuccessful) response.document else null,
+        )
+    }
+
     private val catalogLock = Mutex()
     private var catalog = emptyList<Series>()
     private var catalogFetchedAt = 0L
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         if (page != 1) return newHomePageResponse(emptyList<HomePageList>(), hasNext = false)
-        val document = app.get(mainUrl + request.data).document
+        val document = requirePage(request.data, "Die Startseite konnte nicht geladen werden.").document
         val sections = listOf(
             "Neueste Serien" to "#newest_series li > a[href]",
             "Serien mit neuen Episoden" to "#newest_episodes li > a[href]",
@@ -85,7 +91,7 @@ class BurningSeriesProvider : MainAPI() {
     private suspend fun getCatalog(): List<Series> = catalogLock.withLock {
         val now = System.nanoTime()
         if (catalog.isEmpty() || now - catalogFetchedAt >= TimeUnit.MINUTES.toNanos(20)) {
-            val document = app.get("$mainUrl/andere-serien").document
+            val document = requirePage("/andere-serien", "Der Serienkatalog konnte nicht geladen werden.").document
             val entries = BurningSeriesPages.series(document, "#seriesContainer li > a[href]")
             if (entries.isEmpty()) throw ErrorLoadingException("Der Serienkatalog konnte nicht gelesen werden.")
             catalog = entries
@@ -97,8 +103,9 @@ class BurningSeriesProvider : MainAPI() {
     override suspend fun load(url: String): LoadResponse = coroutineScope {
         val seriesUrl = BurningSeriesPages.canonicalSeriesUrl(url)
             ?: throw ErrorLoadingException("Ungültige Serienadresse.")
-        val document = app.get(seriesUrl).document
-        val details = BurningSeriesPages.details(document)
+        val seriesPage = requirePage(seriesUrl.removePrefix(BurningSeriesPages.BASE_URL), "Die Serie wurde nicht gefunden.")
+        val document = seriesPage.document
+        val details = BurningSeriesPages.details(document, seriesPage.url)
             ?: throw ErrorLoadingException("Die Serie konnte nicht gelesen werden.")
         val currentLanguage = BurningSeriesPages.currentLanguage(document)
         val languages = BurningSeriesPages.languages(document).ifEmpty { listOf("de") }
@@ -130,7 +137,8 @@ class BurningSeriesProvider : MainAPI() {
             throw ErrorLoadingException("Die Staffeln konnten nicht geladen werden.")
         }
 
-        newTvSeriesLoadResponse(details.title, seriesUrl, TvType.TvSeries, episodes) {
+        newTvSeriesLoadResponse(details.title, seriesPage.url, TvType.TvSeries, episodes) {
+            uniqueUrl = seriesUrl
             plot = details.plot
             posterUrl = details.poster
             tags = details.genres
@@ -144,7 +152,7 @@ class BurningSeriesProvider : MainAPI() {
         languages: List<String>,
     ): List<EpisodeRow> {
         for (language in languages) {
-            val document = fetchPage("$mainUrl${season.path}/$language") ?: continue
+            val document = optionalPage("${season.path}/$language")?.document ?: continue
             val rows = BurningSeriesPages.episodes(document, seriesUrl).filter { it.season == season.number }
             if (rows.isNotEmpty()) return rows
         }
@@ -161,16 +169,17 @@ class BurningSeriesProvider : MainAPI() {
         val seen = Collections.synchronizedSet(mutableSetOf<String>())
         val emitted = AtomicBoolean(false)
 
-        for ((language, episodeUrl) in episode.playbackUrls()) {
-            val episodePage = fetchPage(episodeUrl) ?: continue
-            val hosterPages = BurningSeriesPages.hosterPages(episodePage, episodeUrl)
-            val activeHoster = episodePage.selectFirst(".hoster-tabs li.active a[href]")
+        for ((language, episodePath) in episode.playbackPaths()) {
+            val episodePage = optionalPage(episodePath) ?: continue
+            val hosterPaths = BurningSeriesPages.hosterPaths(episodePage.document, episodePath)
+            val activeHoster = episodePage.document.selectFirst(".hoster-tabs li.active a[href]")
                 ?.attr("href")?.substringAfterLast('/')
-            val pages = listOf(episodeUrl) + hosterPages.filterNot { it.substringAfterLast('/') == activeHoster }
+            val paths = listOf(episodePath) + hosterPaths.filterNot { it.substringAfterLast('/') == activeHoster }
 
-            for (url in pages) {
-                val document = if (url == episodeUrl) episodePage else fetchPage(url) ?: continue
-                val sources = BurningSeriesPages.publicSources(document, url)
+            for (path in paths) {
+                val page = if (path == episodePath) episodePage else optionalPage(path) ?: continue
+                val url = page.url
+                val sources = BurningSeriesPages.publicSources(page.document, url)
                 val label = BurningSeriesPages.languageName(language)
                 for (media in sources.media) {
                     val link = media.toString()
@@ -197,12 +206,25 @@ class BurningSeriesProvider : MainAPI() {
         return emitted.get()
     }
 
-    private suspend fun fetchPage(url: String): Document? = try {
-        val response = app.get(url, timeout = 12)
-        response.document.takeIf { response.isSuccessful }
-    } catch (error: CancellationException) {
-        throw error
-    } catch (_: IOException) {
+    internal fun episodeBrowserUrls(episode: EpisodeData): List<Pair<String, String>> {
+        val origin = site.baseUrl
+        return episode.playbackPaths().map { (language, path) -> language to (origin + path) }
+    }
+
+    private suspend fun requirePage(path: String, missingMessage: String): BurningSeriesSite.Page = try {
+        site.get(path) ?: throw ErrorLoadingException(missingMessage)
+    } catch (error: BurningSeriesSite.Unavailable) {
+        val message = if (error.tlsFailure) {
+            "Burning Series ist in diesem Netzwerk nicht erreichbar. Mindestens eine Adresse hat ein ungültiges HTTPS-Zertifikat geliefert."
+        } else {
+            "Burning Series ist in diesem Netzwerk momentan nicht erreichbar."
+        }
+        throw ErrorLoadingException(message)
+    }
+
+    private suspend fun optionalPage(path: String): BurningSeriesSite.Page? = try {
+        site.get(path)
+    } catch (_: BurningSeriesSite.Unavailable) {
         null
     }
 }

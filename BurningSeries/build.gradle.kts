@@ -7,7 +7,7 @@ apply(plugin = "com.android.library")
 apply(plugin = "org.jetbrains.kotlin.android")
 apply(plugin = "com.lagradost.cloudstream3.gradle")
 
-version = 1
+version = 2
 
 configure<LibraryExtension> {
     namespace = "dev.burningseries.cloudstream"
@@ -42,4 +42,7 @@ dependencies {
     add("compileOnly", "org.jsoup:jsoup:1.22.1")
     add("compileOnly", "org.jspecify:jspecify:1.0.0")
     add("compileOnly", "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+    add("testImplementation", "junit:junit:4.13.2")
+    add("testImplementation", "org.jsoup:jsoup:1.22.1")
+    add("testImplementation", "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 }

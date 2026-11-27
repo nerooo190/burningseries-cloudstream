@@ -18,12 +18,13 @@ import dev.burningseries.cloudstream.BurningSeriesPages.EpisodeData
 @CloudstreamPlugin
 class BurningSeriesPlugin : Plugin() {
     override fun load(context: Context) {
-        registerMainAPI(BurningSeriesProvider())
-        registerVideoClickAction(OpenEpisodeInBrowser())
+        val provider = BurningSeriesProvider()
+        registerMainAPI(provider)
+        registerVideoClickAction(OpenEpisodeInBrowser(provider))
     }
 }
 
-private class OpenEpisodeInBrowser : VideoClickAction() {
+private class OpenEpisodeInBrowser(private val provider: BurningSeriesProvider) : VideoClickAction() {
     override val name = txt("Bei Burning Series öffnen")
     override val sourceTypes = emptySet<ExtractorLinkType>()
 
@@ -38,7 +39,8 @@ private class OpenEpisodeInBrowser : VideoClickAction() {
     ) {
         val activity = context as? Activity ?: return
         if (!shouldShow(context, video)) return
-        val urls = tryParseJson<EpisodeData>(video.data)?.playbackUrls().orEmpty()
+        val episode = tryParseJson<EpisodeData>(video.data) ?: return
+        val urls = provider.episodeBrowserUrls(episode)
         if (urls.isEmpty()) return
 
         uiThread {
