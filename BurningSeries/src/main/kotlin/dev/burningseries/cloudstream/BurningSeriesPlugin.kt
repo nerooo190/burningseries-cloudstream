@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.lagradost.cloudstream3.ErrorLoadingException
 import com.lagradost.cloudstream3.actions.VideoClickAction
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
@@ -25,7 +26,7 @@ class BurningSeriesPlugin : Plugin() {
 }
 
 private class OpenEpisodeInBrowser(private val provider: BurningSeriesProvider) : VideoClickAction() {
-    override val name = txt("Bei Burning Series öffnen")
+    override val name = txt("Auf Burning Series abspielen")
     override val sourceTypes = emptySet<ExtractorLinkType>()
 
     override fun shouldShow(context: Context?, video: ResultEpisode?): Boolean =
@@ -41,7 +42,9 @@ private class OpenEpisodeInBrowser(private val provider: BurningSeriesProvider) 
         if (!shouldShow(context, video)) return
         val episode = tryParseJson<EpisodeData>(video.data) ?: return
         val urls = provider.episodeBrowserUrls(episode)
-        if (urls.isEmpty()) return
+        if (urls.isEmpty()) {
+            throw ErrorLoadingException("Für diese Folge wurde auf den erreichbaren Burning-Series-Adressen kein Hoster gefunden.")
+        }
 
         uiThread {
             if (urls.size == 1) {

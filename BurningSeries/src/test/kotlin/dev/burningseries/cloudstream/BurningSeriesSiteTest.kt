@@ -17,7 +17,7 @@ class BurningSeriesSiteTest {
     @Test
     fun wrongHostnameUsesAlternateForFollowingRequests() = runBlocking {
         val requests = mutableListOf<String>()
-        val site = BurningSeriesSite { url ->
+        val site = BurningSeriesSite { url, _ ->
             requests += url
             if (url.startsWith(primary)) throw SSLPeerUnverifiedException("Hostname not verified")
             page(url)
@@ -31,7 +31,7 @@ class BurningSeriesSiteTest {
     @Test
     fun unrecognizedPageIsSkippedAndMissingEpisodeDoesNotChangeDomain() = runBlocking {
         val requests = mutableListOf<String>()
-        val site = BurningSeriesSite { url ->
+        val site = BurningSeriesSite { url, _ ->
             requests += url
             when (url) {
                 "$primary/" -> BurningSeriesSite.Response(url, 200, Jsoup.parse("<h1>Netzwerkhinweis</h1>"))
@@ -48,13 +48,70 @@ class BurningSeriesSiteTest {
 
     @Test
     fun reportsTlsErrorWhenNoDomainIsReachable() = runBlocking {
-        val site = BurningSeriesSite { url ->
+        val site = BurningSeriesSite { url, _ ->
             if (url.startsWith(primary)) throw SSLPeerUnverifiedException("Hostname not verified")
             throw UnknownHostException()
         }
 
         val failure = runCatching { site.get("/") }.exceptionOrNull()
         assertTrue(failure is BurningSeriesSite.Unavailable && failure.tlsFailure)
+    }
+
+    @Test
+    fun retriesWithSecureDnsAfterNormalResolutionFails() = runBlocking {
+        val attempts = mutableListOf<Pair<String, Boolean>>()
+        val site = BurningSeriesSite { url, secureDns ->
+            attempts += url to secureDns
+            if (!secureDns) throw SSLPeerUnverifiedException("Hostname not verified")
+            page(url)
+        }
+
+        assertEquals("$primary/", site.get("/")?.url)
+        assertEquals("$primary/andere-serien", site.get("/andere-serien")?.url)
+        assertEquals(
+            listOf(
+                "$primary/" to false, "$alternate/" to false, "$lastAlternate/" to false,
+                "$primary/" to true, "$primary/andere-serien" to true,
+            ),
+            attempts,
+        )
+    }
+
+    @Test
+    fun episodeLookupUsesAnotherDomainWhenFirstPageHasNoPlayer() = runBlocking {
+        val path = "/serie/Test/1/2/de"
+        val site = BurningSeriesSite { url, _ ->
+            when (url) {
+                "$primary$path" -> page(url)
+                "$alternate$path" -> BurningSeriesSite.Response(url, 404, null)
+                else -> page(url, """<div class="hoster-player" data-lid="123"></div>""")
+            }
+        }
+        val result = site.get(path) { BurningSeriesPages.hasPlayer(it.document, path, it.url) }
+        assertEquals("$lastAlternate$path", result?.url)
+    }
+
+    @Test
+    fun detectsPublicLazyVideoSourcesAndExternalPlayerLinks() {
+        val document = Jsoup.parse(
+            """<div class="hoster-player">
+                 <video><source src="about:blank" data-src="https://cdn.example.org/manifest"
+                        type="application/vnd.apple.mpegurl"></video>
+                 <a href="https://cdn.example.org/sample.mp4">Video</a>
+                 <iframe src="about:blank" data-src="https://host.example.org/embed"></iframe>
+                 <a target="_blank" href="https://other.example.org/embed">Hoster</a>
+               </div>""",
+        )
+        val sources = BurningSeriesPages.publicSources(document, "$primary/serie/Test/1/2/de")
+
+        assertEquals(
+            listOf(BurningSeriesPages.VideoFormat.HLS, BurningSeriesPages.VideoFormat.FILE),
+            sources.media.map { it.format },
+        )
+        assertEquals(
+            listOf("https://host.example.org/embed", "https://other.example.org/embed"),
+            sources.embeds.map { it.toString() },
+        )
     }
 
     @Test
@@ -74,9 +131,9 @@ class BurningSeriesSiteTest {
         )
     }
 
-    private fun page(url: String) = BurningSeriesSite.Response(
+    private fun page(url: String, body: String = "") = BurningSeriesSite.Response(
         url,
         200,
-        Jsoup.parse("""<head><base href="$url"></head><body><ul id="menu"></ul></body>"""),
+        Jsoup.parse("""<head><base href="$url"></head><body><ul id="menu"></ul>$body</body>"""),
     )
 }

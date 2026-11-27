@@ -45,7 +45,11 @@ internal object BurningSeriesPages {
         val year: Int?,
     )
 
-    data class PlayerSources(val media: List<URI>, val embeds: List<URI>)
+    enum class VideoFormat { FILE, HLS, DASH }
+
+    data class VideoSource(val uri: URI, val format: VideoFormat)
+
+    data class PlayerSources(val media: List<VideoSource>, val embeds: List<URI>)
 
     fun canonicalSeriesUrl(value: String): String? {
         val path = sitePath(value) ?: return null
@@ -135,17 +139,49 @@ internal object BurningSeriesPages {
     }
 
     fun publicSources(document: Document, pageUrl: String): PlayerSources {
-        val media = document.select("video[src], video source[src]")
-            .mapNotNull { httpUrl(it.attr("src"), pageUrl) }
-            .distinct()
-        val embeds = document.select(".hoster-player iframe, .hoster-player a.external[href]")
-            .mapNotNull { element ->
-                val value = element.attr("src").ifBlank {
-                    element.attr("data-src").ifBlank { element.attr("href") }
-                }
-                httpUrl(value, pageUrl)?.takeUnless { it.host.lowercase(Locale.ROOT) in hosts }
-            }.distinct()
-        return PlayerSources(media, embeds)
+        val media = document.select("video, video source").mapNotNull { element ->
+            val uri = sequenceOf(element.attr("src"), element.attr("data-src"), element.attr("data-url"))
+                .firstNotNullOfOrNull { httpUrl(it, pageUrl) } ?: return@mapNotNull null
+            VideoSource(uri, videoFormat(uri, element.attr("type")) ?: VideoFormat.FILE)
+        }
+        val playerLinks = document.select(".hoster-player a[href]").mapNotNull { element ->
+            httpUrl(element.attr("href"), pageUrl)?.let { element to it }
+        }
+        val linkedMedia = playerLinks.mapNotNull { (element, uri) ->
+            videoFormat(uri, element.attr("type"))?.let { VideoSource(uri, it) }
+        }
+        val frames = document.select(".hoster-player iframe").mapNotNull { element ->
+            sequenceOf(element.attr("src"), element.attr("data-src"))
+                .firstNotNullOfOrNull { httpUrl(it, pageUrl) }
+        }
+        val linkedEmbeds = playerLinks.filter { (element, _) ->
+            element.hasClass("external") || element.attr("target") == "_blank" || element.hasAttr("data-hoster")
+        }.map { it.second }
+        val direct = (media + linkedMedia).distinctBy(VideoSource::uri)
+        val directUrls = direct.map(VideoSource::uri).toSet()
+        val embeds = (frames + linkedEmbeds).distinct().filter {
+            it.host.lowercase(Locale.ROOT) !in hosts && it !in directUrls
+        }
+        return PlayerSources(direct, embeds)
+    }
+
+    fun hasPlayer(document: Document, episodePath: String, pageUrl: String): Boolean {
+        if (document.selectFirst(".hoster-player[data-lid]") != null || hosterPaths(document, episodePath).isNotEmpty()) {
+            return true
+        }
+        val sources = publicSources(document, pageUrl)
+        return sources.media.isNotEmpty() || sources.embeds.isNotEmpty()
+    }
+
+    private fun videoFormat(uri: URI, contentType: String): VideoFormat? {
+        val mime = contentType.substringBefore(';').trim().lowercase(Locale.ROOT)
+        val extension = uri.path.substringAfterLast('.').lowercase(Locale.ROOT)
+        return when {
+            extension == "m3u8" || mime in setOf("application/vnd.apple.mpegurl", "application/x-mpegurl") -> VideoFormat.HLS
+            extension == "mpd" || mime == "application/dash+xml" -> VideoFormat.DASH
+            mime.startsWith("video/") || extension in setOf("mp4", "webm", "m4v", "mkv", "mov") -> VideoFormat.FILE
+            else -> null
+        }
     }
 
     fun languageName(code: String): String = when (code) {

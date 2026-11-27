@@ -7,7 +7,7 @@ apply(plugin = "com.android.library")
 apply(plugin = "org.jetbrains.kotlin.android")
 apply(plugin = "com.lagradost.cloudstream3.gradle")
 
-version = 2
+version = 3
 
 configure<LibraryExtension> {
     namespace = "dev.burningseries.cloudstream"

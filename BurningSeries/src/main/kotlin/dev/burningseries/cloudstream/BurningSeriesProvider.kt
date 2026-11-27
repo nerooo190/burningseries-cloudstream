@@ -11,6 +11,7 @@ import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvType
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.mainPageOf
+import com.lagradost.cloudstream3.network.addGoogleDns
 import com.lagradost.cloudstream3.newEpisode
 import com.lagradost.cloudstream3.newHomePageResponse
 import com.lagradost.cloudstream3.newTvSeriesLoadResponse
@@ -20,16 +21,18 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.loadExtractor
 import com.lagradost.cloudstream3.utils.newExtractorLink
+import com.lagradost.nicehttp.Requests
 import dev.burningseries.cloudstream.BurningSeriesPages.EpisodeData
 import dev.burningseries.cloudstream.BurningSeriesPages.EpisodeRow
 import dev.burningseries.cloudstream.BurningSeriesPages.Series
+import dev.burningseries.cloudstream.BurningSeriesPages.VideoFormat
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okhttp3.OkHttpClient
 import java.util.Collections
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -41,8 +44,16 @@ class BurningSeriesProvider : MainAPI() {
     override val hasMainPage = true
     override val mainPage = mainPageOf("/" to "Aktuell")
 
-    private val site = BurningSeriesSite { url ->
-        val response = app.get(url, timeout = 8, allowRedirects = false)
+    private val secureDnsRequests by lazy {
+        Requests(
+            baseClient = OkHttpClient.Builder().addGoogleDns().build(),
+            defaultHeaders = app.defaultHeaders,
+        )
+    }
+
+    private val site = BurningSeriesSite { url, secureDns ->
+        val client = if (secureDns) secureDnsRequests else app
+        val response = client.get(url, timeout = 8, allowRedirects = false)
         BurningSeriesSite.Response(
             response.url,
             response.code,
@@ -170,11 +181,9 @@ class BurningSeriesProvider : MainAPI() {
         val emitted = AtomicBoolean(false)
 
         for ((language, episodePath) in episode.playbackPaths()) {
-            val episodePage = optionalPage(episodePath) ?: continue
+            val episodePage = playablePage(episodePath) ?: continue
             val hosterPaths = BurningSeriesPages.hosterPaths(episodePage.document, episodePath)
-            val activeHoster = episodePage.document.selectFirst(".hoster-tabs li.active a[href]")
-                ?.attr("href")?.substringAfterLast('/')
-            val paths = listOf(episodePath) + hosterPaths.filterNot { it.substringAfterLast('/') == activeHoster }
+            val paths = listOf(episodePath) + hosterPaths
 
             for (path in paths) {
                 val page = if (path == episodePath) episodePage else optionalPage(path) ?: continue
@@ -182,12 +191,12 @@ class BurningSeriesProvider : MainAPI() {
                 val sources = BurningSeriesPages.publicSources(page.document, url)
                 val label = BurningSeriesPages.languageName(language)
                 for (media in sources.media) {
-                    val link = media.toString()
+                    val link = media.uri.toString()
                     if (!seen.add(link)) continue
-                    val type = when (media.path.substringAfterLast('.').lowercase(Locale.ROOT)) {
-                        "m3u8" -> ExtractorLinkType.M3U8
-                        "mpd" -> ExtractorLinkType.DASH
-                        else -> ExtractorLinkType.VIDEO
+                    val type = when (media.format) {
+                        VideoFormat.HLS -> ExtractorLinkType.M3U8
+                        VideoFormat.DASH -> ExtractorLinkType.DASH
+                        VideoFormat.FILE -> ExtractorLinkType.VIDEO
                     }
                     callback(newExtractorLink(name, "$name · $label", link, type) { referer = url })
                     emitted.set(true)
@@ -206,9 +215,14 @@ class BurningSeriesProvider : MainAPI() {
         return emitted.get()
     }
 
-    internal fun episodeBrowserUrls(episode: EpisodeData): List<Pair<String, String>> {
-        val origin = site.baseUrl
-        return episode.playbackPaths().map { (language, path) -> language to (origin + path) }
+    internal suspend fun episodeBrowserUrls(episode: EpisodeData): List<Pair<String, String>> = coroutineScope {
+        episode.playbackPaths().map { (language, path) ->
+            async { playablePage(path)?.let { language to it.url } }
+        }.awaitAll().filterNotNull()
+    }
+
+    private suspend fun playablePage(path: String): BurningSeriesSite.Page? = optionalPage(path) { page ->
+        BurningSeriesPages.hasPlayer(page.document, path, page.url)
     }
 
     private suspend fun requirePage(path: String, missingMessage: String): BurningSeriesSite.Page = try {
@@ -222,8 +236,11 @@ class BurningSeriesProvider : MainAPI() {
         throw ErrorLoadingException(message)
     }
 
-    private suspend fun optionalPage(path: String): BurningSeriesSite.Page? = try {
-        site.get(path)
+    private suspend fun optionalPage(
+        path: String,
+        accept: ((BurningSeriesSite.Page) -> Boolean)? = null,
+    ): BurningSeriesSite.Page? = try {
+        site.get(path, accept)
     } catch (_: BurningSeriesSite.Unavailable) {
         null
     }

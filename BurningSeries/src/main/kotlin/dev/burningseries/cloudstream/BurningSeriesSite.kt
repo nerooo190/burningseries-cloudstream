@@ -2,41 +2,57 @@ package dev.burningseries.cloudstream
 
 import org.jsoup.nodes.Document
 import java.io.IOException
+import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
-internal class BurningSeriesSite(private val request: suspend (String) -> Response) {
+internal class BurningSeriesSite(
+    private val request: suspend (String, secureDns: Boolean) -> Response,
+) {
     data class Response(val url: String, val code: Int, val document: Document?)
     data class Page(val url: String, val document: Document)
+    private data class Route(val origin: String, val secureDns: Boolean)
 
     class Unavailable(val tlsFailure: Boolean) : IOException()
 
     @Volatile
-    var baseUrl = BurningSeriesPages.BASE_URL
-        private set
+    private var preferredRoute = Route(BurningSeriesPages.BASE_URL, false)
 
-    suspend fun get(path: String): Page? {
+    suspend fun get(path: String, accept: ((Page) -> Boolean)? = null): Page? {
         require(path.startsWith('/') && BurningSeriesPages.sitePath(path) == path.trimEnd('/'))
-        val preferred = baseUrl
-        val origins = listOf(preferred) + BurningSeriesPages.origins.filterNot { it == preferred }
+        val preferred = preferredRoute
+        val origins = listOf(preferred.origin) + BurningSeriesPages.origins.filterNot { it == preferred.origin }
+        val routes = (listOf(preferred) + origins.map { Route(it, false) } + origins.map { Route(it, true) }).distinct()
         var tlsFailure = false
+        var dnsFailure = false
+        var reachedSite = false
 
-        for (origin in origins) {
+        for (route in routes) {
+            if (route.secureDns && route != preferred && (!dnsFailure || reachedSite)) continue
             val response = try {
-                request(origin + path)
+                request(route.origin + path, route.secureDns)
             } catch (error: IOException) {
                 if (error is SSLException) tlsFailure = true
+                if (error is UnknownHostException || error is SSLException) dnsFailure = true
                 continue
             }
-            if (BurningSeriesPages.siteOrigin(response.url) != origin) continue
-            if (response.code == 404 || response.code == 410) return null
+            if (BurningSeriesPages.siteOrigin(response.url) != route.origin) continue
+            if (response.code == 404 || response.code == 410) {
+                if (accept == null) return null
+                reachedSite = true
+                continue
+            }
             val document = response.document ?: continue
             val declaredBase = document.selectFirst("base[href]")?.attr("href") ?: continue
             if (document.selectFirst("#menu") == null || BurningSeriesPages.siteOrigin(declaredBase) == null) continue
 
-            baseUrl = origin
-            return Page(response.url, document)
+            reachedSite = true
+            val page = Page(response.url, document)
+            if (accept != null && !accept(page)) continue
+            preferredRoute = route
+            return page
         }
 
+        if (reachedSite) return null
         throw Unavailable(tlsFailure)
     }
 }
