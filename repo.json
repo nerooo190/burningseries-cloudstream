@@ -1,0 +1,8 @@
+{
+  "name": "Burning Series",
+  "description": "Burning Series für Cloudstream",
+  "manifestVersion": 1,
+  "pluginLists": [
+    "https://raw.githubusercontent.com/nerooo190/burningseries-cloudstream/builds/plugins.json"
+  ]
+}
