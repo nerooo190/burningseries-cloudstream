@@ -6,13 +6,10 @@ Cloudstream kann direkt verfügbare Videodateien, HLS- und DASH-Quellen sowie un
 
 ## Repository importieren
 
-Der GitHub-Actions-Workflow baut bei einem Push auf `main` die Erweiterung und veröffentlicht `BurningSeries.cs3`, `plugins.json` und `repo.json` im Branch `builds`. Nach dem ersten erfolgreichen Lauf steht die Import-URL in der Zusammenfassung des Runs.
+1. Öffne in Cloudstream **Einstellungen → Erweiterungen → Repository hinzufügen**.
+2. Füge die [Repository-URL](https://raw.githubusercontent.com/nerooo190/burningseries-cloudstream/builds/repo.json) ein und installiere **BurningSeries**.
 
-1. Lege das Projekt in einem für Cloudstream per HTTP erreichbaren GitHub-Repository ab und pushe auf `main`.
-2. Kopiere die Manifest-URL aus GitHub Actions. Sie hat die Form `https://raw.githubusercontent.com/OWNER/REPO/builds/repo.json`.
-3. Wähle in Cloudstream **Einstellungen → Erweiterungen → Repository hinzufügen**, füge die URL ein und installiere **BurningSeries**.
-
-Die Installation per URL benötigt lesbaren Zugriff auf alle drei Dateien. Auf GitHub stellt ein öffentliches Repository diesen Zugriff bereit. Für einen eigenen HTTP-Server kannst du das Repository-Paket lokal erzeugen.
+Der GitHub-Actions-Workflow baut die Erweiterung bei einem Push auf `main` und veröffentlicht `BurningSeries.cs3`, `plugins.json` und `repo.json` im Branch `builds`. Für einen eigenen HTTP-Server lässt sich das Repository-Paket lokal erzeugen.
 
 ## Fertige CS3-Datei lokal installieren
 
